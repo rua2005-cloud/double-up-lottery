@@ -1,4 +1,4 @@
-import {CONFIG,createGame,nextAction,autoCycles,machineRate,continueChance} from './game-engine.mjs?v=11';
+import {CONFIG,createGame,nextAction,autoCycles,machineRate,continueChance} from './game-engine.mjs?v=12';
 const SAVE_KEY='revolt95-simulator-v3';
 const $=(id)=>document.getElementById(id);
 const format=(n)=>Number(n).toLocaleString('ja-JP');
@@ -9,12 +9,12 @@ const texts={
   cz:{number:'',unit:'%',title:'ドルシア攻防戦',overline:'CHANCE ZONE / 11 GAMES',desc:'直前の通常時G数によって突破率が変化',button:'CZに挑戦する',upcoming:'',label:'CZ BATTLE',symbol:'C'},
   bonus:{number:'',unit:'',title:'',overline:'BONUS GET',desc:'ボーナス獲得！ AT突入を抽選',button:'ボーナスを消化する',upcoming:'',label:'BONUS DRAW',symbol:'B'},
   rush:{number:'75',unit:'%',title:'革命RUSH',overline:'REVOLUTION RUSH / TRIPLE BREAK',desc:'75%を3回連続突破で超革命RUSHへ',button:'1セット消化・継続抽選',upcoming:'',label:'CURRENT SET',symbol:'R'},
-  upper:{number:'',unit:'%',title:'超革命RUSH',overline:'SUPER REVOLUTION RUSH',desc:'継続率85%から上昇 / 最大90%・100G・200Gセット搭載',button:'上位ATを1セット消化',upcoming:'',label:'CONTINUE CHANCE',symbol:'S'}
+  upper:{number:'',unit:'%',title:'超革命RUSH',overline:'SUPER REVOLUTION RUSH',desc:'継続率85%から上昇 / 最大90%・1セット純増150枚',button:'上位ATを1セット消化',upcoming:'',label:'CONTINUE CHANCE',symbol:'S'}
 };
 function safeLoad(){try{
   const raw=localStorage.getItem(SAVE_KEY);if(!raw)return null;
   const s=JSON.parse(raw);
-  if(!s||![3,4,5,6,7,8].includes(s.version)||!phaseMap[s.phase]||!Array.isArray(s.events)||!Array.isArray(s.history)||!Number.isFinite(s.net)||!Number.isFinite(s.totalInput)||s.totalInput<0)return null;
+  if(!s||![3,4,5,6,7,8,9].includes(s.version)||!phaseMap[s.phase]||!Array.isArray(s.events)||!Array.isArray(s.history)||!Number.isFinite(s.net)||!Number.isFinite(s.totalInput)||s.totalInput<0)return null;
   if(s.version<8){
     // Keep old medals, G counters and history, but do not mix old 94/95% detail
     // records with new 85-90% analysis.
@@ -35,6 +35,11 @@ function safeLoad(){try{
     delete s.ultraMode;delete s.ultraCount;delete s.superZeroCount;
     delete s.specialCycle;delete s.previousCycleSuper;delete s.cycleSuperEntered;
     s.version=8;
+  }
+  if(s.version<9){
+    // Preserve lifetime totals, but start detailed analysis under the new fixed-set rules.
+    if(s.phase==='rush'||s.phase==='upper')s.atSetG=10;
+    s.detailRows=[];s.detailCurrent=null;s.version=9;
   }
   if(!Number.isSafeInteger(s.super90Count)||s.super90Count<0)s.super90Count=0;
   if(!Number.isSafeInteger(s.max80Count)||s.max80Count<0)s.max80Count=0;
@@ -114,7 +119,7 @@ function renderAnalytics(){
       ['サイクル勝率',pct(positives,rows.length),`${format(positives)} / ${format(rows.length)}`],
       ['CZ突破率',pct(rows.filter(r=>r.czWin===true).length,rows.length),'理論平均60%'],
       ['SUPER平均獲得',average(superRows,'superNet')+'枚','SUPER部分のみ'],
-      ['SUPER最多セット',superRows.length?format(Math.max(...superRows.map(r=>r.superSets)))+'セット':'—','通常10/20/50G・SUPER最大200G'],
+      ['SUPER最多セット',superRows.length?format(Math.max(...superRows.map(r=>r.superSets)))+'セット':'—','通常・SUPERともに10G固定'],
       ['最大プラス',`+${format(best)}枚`,'1サイクル'],
       ['最大マイナス',`${format(worst)}枚`,'1サイクル']
     ];
@@ -218,9 +223,9 @@ function render(){
     t.number=rev?'52':'45';t.unit='%';t.title=rev?'革命ボーナス':'決戦ボーナス';
     t.desc=rev?'平均+460枚 / AT突入期待度52%':'+60枚 / AT突入期待度45%';t.upcoming=rev?'革命ボーナスを消化':'決戦ボーナスを消化';
   }
-  if(state.phase==='rush'){t.upcoming=`${state.atSetG}G · 純増9枚/G`;}
+  if(state.phase==='rush'){t.upcoming=`${state.atSetG}G · +${state.atSetG*CONFIG.netPerAtGame}枚`;}
   if(state.phase==='upper'){
-    t.number=String(Math.round(continueChance(state)*100));t.upcoming=`${state.atSetG}G · +${state.atSetG*9}枚`;
+    t.number=String(Math.round(continueChance(state)*100));t.upcoming=`${state.atSetG}G · +${state.atSetG*CONFIG.netPerAtGame}枚`;
   }
   $('machine').dataset.phase=state.phase;
   $('phaseEnglish').textContent=phaseMap[state.phase];
@@ -242,7 +247,7 @@ function render(){
   for(const [el,field] of [['czCount','czCount'],['bonusCount','bonusCount'],['atCount','atCount'],['upperCount','upperCount'],['super90Count','super90Count'],['max80Count','max80Count'],['cycleCount','cycleCount']])$(el).textContent=format(state[field]);
   $('maxRush').textContent=`${format(state.maxRushGain)} 枚`;
   $('chanceCaption').textContent=state.phase==='upper'?`現在${Math.round(continueChance(state)*100)}%継続・AT ${state.rushSets}/${CONFIG.maxAtSets}セット消化済。`:'SUPERは85%から最大90%へ成長。ATは通常RUSHを含め最大80セット。';
-  $('superStreakCaption').textContent=state.phase==='upper'&&continueChance(state)>=CONFIG.upperCap?'90%継続に到達！ 以後は90%固定。':'85%→86%→87%→88%→89%→90%。100G・200Gも抽選対象。';
+  $('superStreakCaption').textContent=state.phase==='upper'&&continueChance(state)>=CONFIG.upperCap?'90%継続に到達！ 以後は90%固定。':'85%→86%→87%→88%→89%→90%。1セット純増150枚。';
   renderEvents();renderChart();
   if($('analyticsDetails').open)renderAnalytics();
   try{localStorage.setItem(SAVE_KEY,JSON.stringify(state))}catch{}
