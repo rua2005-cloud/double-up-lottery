@@ -19,9 +19,9 @@ export const CONFIG = Object.freeze({
   upperIncrement:.01,
   upperCap:.90,
   maxAtSets:80,
-  setLengths: [{g:10,p:1}], // normal RUSH
-  upperSetLengths: [{g:10,p:1}], // SUPER
-  netPerAtGame: 15,
+  setLengths: [{g:10,p:.85},{g:20,p:.125},{g:50,p:.025}], // normal RUSH
+  upperSetLengths: [{g:10,p:.605},{g:20,p:.15},{g:50,p:.205},{g:100,p:.035},{g:200,p:.005}], // SUPER
+  netPerAtGame: 9,
 });
 export const DETAIL_LIMIT=3000;
 function startDetail(s){
@@ -82,7 +82,7 @@ function finishCycle(s,rng,message){
   if(message)log(s,gain>=0?'win':'lose',message,`${gain>=0?'+':''}${gain.toLocaleString('ja-JP')}枚 / 次のCZまで通常時1タップ`);
 }
 export function createGame(rng=Math.random){
-  const s={version:9,phase:'normal',bank:CONFIG.initialBank,net:0,gameCount:0,
+  const s={version:8,phase:'normal',bank:CONFIG.initialBank,net:0,gameCount:0,
   totalInput:0,totalOutput:0,cycleCount:0,czCount:0,bonusCount:0,atCount:0,upperCount:0,
   normalWins:0,upperWins:0,upperCap:null,super90Count:0,max80Count:0,atSetG:0,rushSets:0,rushTotalGain:0,
   maxRushGain:0,bestCycle:-Infinity,worstCycle:Infinity,maxBalance:CONFIG.initialBank,lowBalance:CONFIG.initialBank,

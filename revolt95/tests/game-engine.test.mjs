@@ -17,9 +17,9 @@ function superEntry(s,nextGDraw=0){
 }
 test('theoretical RTP is exactly the new target at the 80-set limit',()=>{
  const x=expectedStats();
- near(x.expectedRate,91.68477540365727,1e-9);
- near(x.meanNormalSetGames,10);
- near(x.meanSuperSetGames,10);
+ near(x.expectedRate,97.99896605024216,1e-9);
+ near(x.meanNormalSetGames,12.25);
+ near(x.meanSuperSetGames,23.8);
  near(x.meanUpperSets,8.755012681221242);
  near(x.atChancePerCZ,.2931);
  near(x.superChancePerCycle,.1236515625);
@@ -37,16 +37,18 @@ test('normal game and CZ probabilities remain unchanged',()=>{
  assert.equal(s.phase,'normal');
  assert.equal(s.cycleCount,1);
 });
-test('normal RUSH remains 75% with fixed 150-medal sets',()=>{
+test('normal RUSH remains 75% with 10/20/50G sets',()=>{
  assert.equal(CONFIG.normalRushContinue,.75);
- assert.deepEqual(CONFIG.setLengths,[{g:10,p:1}]);
- assert.equal(CONFIG.netPerAtGame,15);
+ assert.deepEqual(CONFIG.setLengths,[{g:10,p:.85},{g:20,p:.125},{g:50,p:.025}]);
+ assert.equal(CONFIG.netPerAtGame,9);
 });
-test('SUPER uses 85-90% and fixed 150-medal sets',()=>{
+test('SUPER uses 85-90% and 10/20/50/100/200G sets',()=>{
  assert.equal(CONFIG.upperStart,.85);
  assert.equal(CONFIG.upperCap,.90);
  assert.equal(CONFIG.upperIncrement,.01);
- assert.deepEqual(CONFIG.upperSetLengths,[{g:10,p:1}]);
+ assert.deepEqual(CONFIG.upperSetLengths,[
+  {g:10,p:.605},{g:20,p:.15},{g:50,p:.205},{g:100,p:.035},{g:200,p:.005}
+ ]);
  near(CONFIG.upperSetLengths.reduce((a,x)=>a+x.p,0),1);
  const s=createGame(()=>0);superEntry(s);
  const rates=[.85,.86,.87,.88,.89,.90,.90];
@@ -57,24 +59,18 @@ test('SUPER uses 85-90% and fixed 150-medal sets',()=>{
  assert.equal(s.super90Count,1);
  assert.equal(s.upperWins,7);
 });
-test('SUPER pays exactly 150 coins regardless of the set draw',()=>{
- for(const [draw,g] of [[.97,10],[.999,10]]){
+test('SUPER 100G and 200G are actually playable and pay +9 coins per G',()=>{
+ for(const [draw,g] of [[.97,100],[.999,200]]){
   const s=createGame(()=>0);superEntry(s,draw);
   assert.equal(s.atSetG,g);
   const before=s.gameCount,bet=s.totalInput,out=s.totalOutput;
   nextAction(s,()=>.999); // no continuation
   assert.equal(s.gameCount-before,g);
   assert.equal(s.totalInput-bet,3*g);
-  assert.equal(s.totalOutput-out,18*g);
-  assert.equal(s.lastAt.net,15*g);
+  assert.equal(s.totalOutput-out,12*g);
+  assert.equal(s.lastAt.net,9*g);
   assert.equal(s.detailRows[0]['superSet'+g],1);
  }
-});
-test('normal RUSH pays exactly 150 medals even on failure',()=>{
- const s=createGame(()=>0);
- nextAction(s,()=>0);nextAction(s,()=>0);nextAction(s,()=>0);
- const before=s.net;nextAction(s,()=>.999);
- assert.equal(s.net-before,150);assert.equal(s.lastAt.net,150);
 });
 test('80th AT set pays out and forcibly ends without a continuation draw',()=>{
  const s=createGame(()=>0);superEntry(s);
@@ -83,7 +79,7 @@ test('80th AT set pays out and forcibly ends without a continuation draw',()=>{
  assert.equal(s.cycleCount,1);
  assert.equal(s.max80Count,1);
  assert.equal(s.super90Count,1);
- assert.equal(s.maxRushGain,80*150);
+ assert.equal(s.maxRushGain,80*10*9);
  assert.equal(s.lastAt.set,80);
  assert.equal(s.lastAt.capReached,true);
  assert.equal(s.lastAt.success,false);
@@ -125,11 +121,11 @@ test('AUTO is exactly reproducible by manual play with the same seeded RNG',()=>
   assert.equal(a[key],b[key],key);
  }
 });
-test('long-run results approach 91.68% on seeded runs',()=>{
+test('long-run results approach 98% on seeded runs',()=>{
  const s=createGame(seeded(10));
  autoCycles(s,140000,seeded(98765));
  const r=machineRate(s);
- assert.ok(Math.abs(r-91.68477540365727)<1.5,`observed ${r}`);
+ assert.ok(Math.abs(r-97.99896605024216)<1.5,`observed ${r}`);
 });
 
 test('offline HTML contains exactly the current game and executes only after DOM markup',()=>{
