@@ -64,6 +64,7 @@ function freshState(){
     normalGames:0,normalHits:0,atCount:0,highRushCount:0,maxSet:0,currentDrought:0,maxDrought:0,
     totalBonus:0,totalBet:0,totalPayout:0,completedAtCount:0,totalAtGain:0,maxAtGain:0,
     completedHighRushCount:0,totalHighRushBonus:0,maxHighRushBonus:0,totalHighRushGain:0,maxHighRushGain:0,
+    analytics:{g:0,counts:{normal:0,at:0,rune:0,judge:0,boost:0,superboost:0,hrend:0},peak:0,trough:0,points:[{g:0,d:0}],at:[],active:null},
     judgeAttempts:0,judgeHits:0,fastForwardHighRushCredit:false,settings:{probability:true,sound:true,vibrate:true,auto:false,autoMode:'semi',autoSpeed:'normal'}
   };
 }
@@ -570,10 +571,11 @@ function render(){
   els.hitRateStat.textContent=state.normalGames?((state.normalHits/state.normalGames)*100).toFixed(1)+'%':'—';
   els.atCountStat.textContent=state.atCount;
   els.maxStreakStat.textContent=state.maxSet;
-  renderDetailedStats();renderHistory();updateTurboControls();
+  renderDetailedStats();renderHistory();updateTurboControls();renderAnalytics();
 }
 
 function resolveGuaranteedJudge(){
+  countAnalyticsRound('judge');
   state.judgeAttempts++;state.judgeHits++;
   addHistory('確定JUDGE','ASSIST','CONTINUE','—',true,0);
   state.atSet++;state.highRushSet++;state.totalBonus++;state.maxSet=Math.max(state.maxSet,state.atSet);
@@ -584,11 +586,13 @@ function resolveGuaranteedJudge(){
     setMessage('確定継続！ HIGH RUSH BONUS '+state.highRushSet+'へ。','win');
     vibration([25,20,25,20,80]);tone('rush');
   }
+  recordAnalyticsPoint();
   render();
   if(autoRunning)continueAuto();
 }
 
 function resolveHighRushEnd(){
+  countAnalyticsRound('hrend');
   if(Math.random()<currentRevivalRate()){
     state.atSet++;state.highRushSet++;state.totalBonus++;state.maxSet=Math.max(state.maxSet,state.atSet);
     state.atGame=0;state.guaranteedJudge=false;state.values=[null,null,null];
@@ -601,6 +605,7 @@ function resolveHighRushEnd(){
   }else{
     finishAt();
   }
+  recordAnalyticsPoint();
   render();
   if(autoRunning)continueAuto();
 }
@@ -659,6 +664,7 @@ function renderHistory(){
 }
 
 function finishAt(){
+  completeAnalyticsAt();
   const total=state.atEarned,bonuses=state.atSet,continues=Math.max(0,bonuses-1),wasHigh=state.highRush;
   const highRushBonuses=state.highRushSet,highRushGain=state.highRushEarned;
   state.completedAtCount++;state.totalAtGain+=total;state.maxAtGain=Math.max(state.maxAtGain,total);
@@ -675,6 +681,9 @@ function finishAt(){
 
 function choose(pred){
   if(!state.waiting)return;
+  const originalPhase=state.phase;
+  const droughtBefore=state.currentDrought;
+  countAnalyticsRound(originalPhase);
   let actual,hit,reward=0,sum=0;
 
   if(state.phase==='rune'){
@@ -792,6 +801,8 @@ function choose(pred){
     addHistory('通常',LABEL[pred],LABEL[actual],sum,hit,reward);
   }
 
+  if(originalPhase==='normal'&&state.phase!=='normal')startAnalyticsAt(droughtBefore+1);
+  recordAnalyticsPoint();
   state.waiting=false;
   if(!turboProcessing){els.choiceArea.classList.add('is-hidden');els.startBtn.classList.remove('is-hidden');}
   render();
@@ -927,10 +938,164 @@ function startTurbo(cycles){
 function reset(){
   if(turbo.active)stopTurbo('超高速AUTOをリセットのため停止');
   clearAutoTimer();autoRunning=false;autoPausedForManual=false;
-  const keep={...state.settings};state=freshState();state.settings=keep;
+  const keep={...state.settings};state=freshState();state.settings=keep;analyticsPage=0;saveAnalyticsSession(true);
   els.choiceArea.classList.add('is-hidden');els.startBtn.classList.remove('is-hidden');
   if(!turboProcessing)els.sumLine.textContent='STARTで第1リールを公開';setMessage('セッションをリセットしました。');render();els.settingsDialog.close();
 }
+
+
+/* Session analytics: completed rounds only; does not draw random numbers. */
+const ANALYTICS_KEY='predict-rush-high-session-v1';
+const fmtAnalytics=n=>Number(n).toLocaleString('ja-JP');
+const netAnalytics=()=>state.totalPayout-state.totalBet;
+let analyticsPage=0,analyticsRange=0,analyticsFrame=0,lastAnalyticsSave=0;
+function countAnalyticsRound(phase){
+  const a=state.analytics;
+  a.g++;a.counts[phase]++;
+}
+function recordAnalyticsPoint(){
+  const a=state.analytics,d=netAnalytics();
+  a.peak=Math.max(a.peak,d);a.trough=Math.min(a.trough,d);
+  a.points.push({g:a.g,d});
+  if(a.points.length>16000){
+    // Preserve endpoints and extrema, compress only older points.
+    const old=a.points.slice(0,12000),next=[];
+    for(let i=0;i<old.length;i+=8){
+      const group=old.slice(i,i+8);
+      const min=group.reduce((x,y)=>x.d<=y.d?x:y);
+      const max=group.reduce((x,y)=>x.d>=y.d?x:y);
+      next.push(...[...new Set([group[0],min,max,group[group.length-1]])].sort((x,y)=>x.g-y.g));
+    }
+    a.points=next.concat(a.points.slice(12000));
+  }
+}
+function startAnalyticsAt(drought){
+  const a=state.analytics;
+  a.active={id:state.atCount,entryG:a.g,normalG:state.normalGames,drought,startDiff:netAnalytics(),runeDrive:state.phase==='rune'};
+}
+function analyticsMode(){
+  return state.highRushSuperBoosted?'94% '+state.superMode:state.highRushBoosted?'85% MODE':state.highRush?'HIGH RUSH':'PREDICT AT';
+}
+function completeAnalyticsAt(){
+  const a=state.analytics;
+  if(!a.active)return;
+  a.at.push({...a.active,endG:a.g,games:a.g-a.active.entryG,bonuses:state.atSet,coins:state.atEarned,endDiff:netAnalytics(),mode:analyticsMode(),runes:state.runeCount,highRushBonuses:state.highRushSet,highRushCoins:state.highRushEarned});
+  a.active=null;
+}
+function analyticsDownload(name,data,type){
+  const url=URL.createObjectURL(new Blob([data],{type})),link=document.createElement('a');
+  link.href=url;link.download=name;document.body.appendChild(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function saveAnalyticsSession(force=false){
+  if(!force&&Date.now()-lastAnalyticsSave<3000)return;
+  lastAnalyticsSave=Date.now();
+  try{
+    localStorage.setItem(ANALYTICS_KEY,JSON.stringify({version:1,state}));
+    $('analyticsSave').textContent='自動保存済み';
+  }catch(e){$('analyticsSave').textContent='保存できません・JSON出力推奨';}
+}
+function restoreAnalyticsSession(){
+  try{
+    const v=JSON.parse(localStorage.getItem(ANALYTICS_KEY)||'null'),s=v?.state,a=s?.analytics;
+    if(v?.version!==1||!a||!Number.isSafeInteger(a.g)||a.g<0||!Array.isArray(a.points)||!a.points.length||!Array.isArray(a.at)||!s.settings||!Array.isArray(s.values)||!['normal','at','rune','judge','boost','superboost','hrend'].includes(s.phase))return;
+    if(!Number.isFinite(s.medals)||s.medals!==8000+s.totalPayout-s.totalBet)return;
+    state=s;
+  }catch(e){/* Unavailable storage is not a gameplay error. */}
+}
+function installAnalytics(){
+  const panel=document.createElement('section');
+  panel.className='stats-panel analytics-panel';
+  panel.innerHTML='<div class="section-heading compact"><strong>実戦データ</strong><small id="analyticsSave">ブラウザ内保存</small></div>'+
+    '<div id="analyticsMetrics" class="detail-stats"></div>'+
+    '<div class="section-heading compact analytics-chart-head"><strong>差枚推移</strong><div class="analytics-buttons" aria-label="グラフ範囲"><button data-analytics-range="1000" type="button">1千G</button><button data-analytics-range="5000" type="button">5千G</button><button data-analytics-range="0" type="button" class="selected">全期間</button></div></div>'+
+    '<canvas id="analyticsChart" role="img" aria-label="総消化ゲーム数と差枚の推移"></canvas>'+
+    '<p class="analytics-note">金線：差枚 ／ 青色の帯：AT区間。BET 0の予想・確定JUDGE・REVIVAL判定も各1Gとして集計。結果確定時点を記録します。長期データは極値を残して間引きます。</p>'+
+    '<div class="section-heading compact analytics-chart-head"><strong>AT履歴</strong><span id="analyticsAtCount"></span></div>'+
+    '<div id="analyticsAtActive" class="analytics-note"></div>'+
+    '<div class="analytics-scroll"><table class="analytics-table"><thead><tr><th>No.</th><th>初当り総G</th><th>通常ハマり</th><th>BONUS</th><th>AT純増</th><th>到達モード</th><th>消化G</th><th>終了差枚</th></tr></thead><tbody id="analyticsAtRows"></tbody></table></div>'+
+    '<div class="analytics-buttons analytics-pagination"><button id="analyticsPrev" type="button">新しい履歴</button><span id="analyticsPage"></span><button id="analyticsNext" type="button">古い履歴</button></div>'+
+    '<div class="analytics-buttons analytics-chart-head"><button id="analyticsExport" type="button">JSON出力</button><button id="analyticsCsv" type="button">AT CSV</button></div>'+
+    '<p class="analytics-note">初期8,000枚からの増減を差枚とします。データは手動・AUTO・高速AUTO共通。リセットで現在の実戦を消去します。</p>';
+  const stats=els.historyPanel.closest('.stats-panel');
+  stats.before(panel);
+  const style=document.createElement('style');
+  style.textContent='.analytics-panel .detail-stats{margin:10px 0}.analytics-panel .detail-stat b{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;white-space:normal}.analytics-panel .detail-stat span{white-space:normal}.analytics-chart-head{margin-top:16px}.analytics-buttons{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.analytics-buttons button{font:inherit;font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:7px;background:#131e2b;color:var(--text);padding:7px 8px;cursor:pointer}.analytics-buttons button.selected{border-color:var(--gold);color:var(--gold)}.analytics-buttons button:disabled{opacity:.4;cursor:default}#analyticsChart{display:block;width:100%;height:235px;margin:8px 0}.analytics-note{font-size:10px;color:var(--muted);line-height:1.6;margin:6px 0}.analytics-scroll{overflow-x:auto;max-width:100%;margin-top:8px}.analytics-table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:11px;text-align:right}.analytics-table th,.analytics-table td{padding:8px 6px;border-bottom:1px solid var(--line)}.analytics-table th{font-size:10px;color:var(--muted)}.analytics-table td:first-child,.analytics-table th:first-child{text-align:left}.analytics-pagination{margin-top:8px;justify-content:center;font-size:10px;color:var(--muted)}.analytics-panel .positive{color:#83e6ae}.analytics-panel .negative{color:#ff9aa4}#analyticsSave,#analyticsAtCount{font-size:10px;color:var(--muted)}';
+  document.head.appendChild(style);
+  panel.querySelectorAll('[data-analytics-range]').forEach(b=>b.addEventListener('click',()=>{
+    analyticsRange=Number(b.dataset.analyticsRange);
+    panel.querySelectorAll('[data-analytics-range]').forEach(x=>x.classList.toggle('selected',x===b));
+    drawAnalyticsChart();
+  }));
+  $('analyticsPrev').addEventListener('click',()=>{analyticsPage=Math.max(0,analyticsPage-1);renderAnalytics();});
+  $('analyticsNext').addEventListener('click',()=>{analyticsPage++;renderAnalytics();});
+  $('analyticsExport').addEventListener('click',()=>analyticsDownload('predict-rush-high-'+state.analytics.g+'G.json',JSON.stringify({version:1,created:new Date().toISOString(),state},null,2),'application/json'));
+  $('analyticsCsv').addEventListener('click',()=>{
+    const headers=['No','初当り総G','通常ハマり','BONUS','AT純増','到達モード','消化G','開始差枚','終了差枚','RUNE DRIVE','RUNE数','HR BONUS','HR純増'];
+    const rows=state.analytics.at.map(x=>[x.id,x.entryG,x.drought,x.bonuses,x.coins,x.mode,x.games,x.startDiff,x.endDiff,x.runeDrive?'あり':'なし',x.runes,x.highRushBonuses,x.highRushCoins]);
+    analyticsDownload('predict-rush-high-at.csv','\ufeff'+[headers,...rows].map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n'),'text/csv;charset=utf-8');
+  });
+  window.addEventListener('resize',queueAnalyticsChart);
+  window.addEventListener('pagehide',()=>saveAnalyticsSession(true));
+}
+function queueAnalyticsChart(){
+  if(analyticsFrame)return;
+  analyticsFrame=requestAnimationFrame(()=>{analyticsFrame=0;drawAnalyticsChart();});
+}
+function renderAnalytics(){
+  const a=state.analytics,d=netAnalytics(),sg=n=>signed(n)+'枚',c=a.counts;
+  const metrics=[
+    ['総回転',fmtAnalytics(a.g)+'G'],['現在差枚',sg(d)],['実績機械割',state.totalBet?(100*state.totalPayout/state.totalBet).toFixed(2)+'%':'—'],
+    ['通常時',fmtAnalytics(c.normal)+'G'],['AT BONUS消化',fmtAnalytics(c.at)+'G'],['特殊区間',fmtAnalytics(a.g-c.normal-c.at)+'G'],
+    ['AT初当たり',fmtAnalytics(state.atCount)+'回'],['AT初当たり確率',state.atCount?'1/'+(state.normalGames/state.atCount).toFixed(1):'—'],['最大通常ハマり',fmtAnalytics(state.maxDrought)+'G'],
+    ['最大BONUS',fmtAnalytics(state.maxSet)+'連'],['最大AT純増',sg(Math.max(state.maxAtGain,state.atEarned))],['最大 / 最低差枚',signed(a.peak)+' / '+signed(a.trough)],
+    ['総投入',fmtAnalytics(state.totalBet)+'枚'],['総払出',fmtAnalytics(state.totalPayout)+'枚'],['HIGH RUSH昇格',fmtAnalytics(state.highRushCount)+'回']
+  ];
+  $('analyticsMetrics').innerHTML=metrics.map(([k,v],i)=>'<div class="detail-stat"><span>'+k+'</span><b class="'+(i===1?(d>=0?'positive':'negative'):'')+'">'+v+'</b></div>').join('');
+  $('analyticsAtCount').textContent='終了済み '+fmtAnalytics(a.at.length)+'件';
+  $('analyticsAtActive').textContent=a.active?'進行中：AT '+a.active.id+' ／ '+analyticsMode()+' ／ '+state.atSet+' BONUS ／ '+sg(state.atEarned):'進行中のATなし';
+  const size=15,pages=Math.max(1,Math.ceil(a.at.length/size));
+  analyticsPage=Math.min(analyticsPage,pages-1);
+  const end=a.at.length-analyticsPage*size,start=Math.max(0,end-size);
+  $('analyticsAtRows').innerHTML=a.at.slice(start,end).reverse().map(x=>'<tr>'+[x.id,fmtAnalytics(x.entryG),fmtAnalytics(x.drought),x.bonuses,sg(x.coins),x.mode,fmtAnalytics(x.games),sg(x.endDiff)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="8">まだ終了済みATはありません。</td></tr>';
+  $('analyticsPage').textContent=(analyticsPage+1)+' / '+pages;
+  $('analyticsPrev').disabled=analyticsPage===0;$('analyticsNext').disabled=analyticsPage+1>=pages;
+  queueAnalyticsChart();saveAnalyticsSession();
+}
+function drawAnalyticsChart(){
+  const canvas=$('analyticsChart'),w=canvas.clientWidth,h=canvas.clientHeight;
+  if(!w||!h)return;
+  const dpi=Math.min(window.devicePixelRatio||1,2);
+  canvas.width=Math.round(w*dpi);canvas.height=Math.round(h*dpi);
+  const c=canvas.getContext('2d');if(!c)return;c.scale(dpi,dpi);
+  const a=state.analytics,lo=analyticsRange?Math.max(0,a.g-analyticsRange):0,hi=Math.max(lo+1,a.g);
+  let i=a.points.findIndex(p=>p.g>=lo);if(i<0)i=a.points.length-1;
+  let pts=a.points.slice(Math.max(0,i-1));
+  if(pts.length>1&&pts[0].g<lo){const p=pts[0],q=pts[1];pts[0]={g:lo,d:p.d+(q.d-p.d)*(lo-p.g)/(q.g-p.g)};}
+  let min=0,max=0;for(const p of pts){min=Math.min(min,p.d);max=Math.max(max,p.d);}
+  if(min===max){min=-100;max=100;}
+  const pad=(max-min)*.08;min-=pad;max+=pad;
+  const L=65,R=17,T=12,B=27,W=Math.max(1,w-L-R),H=Math.max(1,h-T-B);
+  const x=g=>L+(g-lo)/(hi-lo)*W,y=d=>T+(max-d)/(max-min)*H;
+  c.font='10px system-ui';c.textAlign='right';c.lineWidth=1;
+  for(let j=0;j<=4;j++){const v=max-(max-min)*j/4,yy=y(v);c.strokeStyle='#293a4e';c.beginPath();c.moveTo(L,yy);c.lineTo(L+W,yy);c.stroke();c.fillStyle='#a5afc0';c.fillText(fmtAnalytics(Math.round(v)),L-5,yy+3);}
+  c.save();c.beginPath();c.rect(L,T,W,H);c.clip();
+  c.fillStyle='rgba(73,157,233,.15)';
+  for(const item of a.at){if(item.endG<lo)continue;c.fillRect(x(item.entryG),T,Math.max(1,x(item.endG)-x(item.entryG)),H);}
+  if(a.active)c.fillRect(x(a.active.entryG),T,Math.max(1,x(a.g)-x(a.active.entryG)),H);
+  c.strokeStyle='#7c879a';c.beginPath();c.moveTo(L,y(0));c.lineTo(L+W,y(0));c.stroke();
+  c.strokeStyle='#f6cd65';c.lineWidth=1.8;c.beginPath();pts.forEach((p,j)=>j?c.lineTo(x(p.g),y(p.d)):c.moveTo(x(p.g),y(p.d)));c.stroke();
+  const last=pts[pts.length-1];if(last){c.fillStyle='#f6cd65';c.beginPath();c.arc(x(last.g),y(last.d),2.5,0,Math.PI*2);c.fill();}
+  c.restore();c.fillStyle='#a5afc0';c.textAlign='center';
+  const ticks=Math.min(4,hi-lo);for(let j=0;j<=ticks;j++)c.fillText(fmtAnalytics(Math.round(lo+(hi-lo)*j/ticks))+'G',L+W*j/ticks,h-7);
+}
+
+installAnalytics();restoreAnalyticsSession();
+els.probToggle.checked=state.settings.probability;
+els.soundToggle.checked=state.settings.sound;
+els.vibrateToggle.checked=state.settings.vibrate;
+if(state.waiting){els.sumLine.textContent='前回の予想選択から再開';setMessage('保存した実戦を再開しました。');}
+else if(state.analytics.g)setMessage('保存した実戦を再開しました。');
 
 els.turbo10.addEventListener('click',()=>startTurbo(10));
 els.turbo100.addEventListener('click',()=>startTurbo(100));
