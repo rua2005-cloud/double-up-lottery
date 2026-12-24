@@ -58,7 +58,7 @@ let state=freshState();
 
 function freshState(){
   return{
-    medals:8000,gauge:0,phase:'normal',atEarned:0,atGame:0,atSet:0,waiting:false,
+    medals:0,gauge:0,phase:'normal',atEarned:0,atGame:0,atSet:0,waiting:false,
     highRush:false,highRushSet:0,highRushEarned:0,highRushBoosted:false,highRushSuperBoosted:false,superMode:null,superMultiplier:1,guaranteedJudge:false,
     runeGame:0,runeCount:0,values:[null,null,null],history:[],
     normalGames:0,normalHits:0,atCount:0,highRushCount:0,maxSet:0,currentDrought:0,maxDrought:0,
@@ -178,12 +178,6 @@ function autoChoice(){
   return null;
 }
 
-function canAutoProceed(){
-  if(state.phase==='normal'&&state.medals<NORMAL_BET)return false;
-  if(state.phase==='at'&&state.medals<AT_BET&&!state.fastForwardHighRushCredit)return false;
-  return true;
-}
-
 function isManualAutoPhase(){
   if(state.settings.autoMode==='full')return false;
   return state.phase==='rune'||state.phase==='judge'||state.phase==='boost'||state.phase==='superboost'||state.phase==='hrend';
@@ -225,11 +219,6 @@ function continueAuto(){
 
 function startAuto(){
   if(!state.settings.auto||autoRunning)return;
-  if(!canAutoProceed()){
-    setMessage('最適AUTOを開始できません。メダルが不足しています。','lose');
-    render();
-    return;
-  }
   autoRunning=true;
   autoPausedForManual=false;
   setMessage(state.settings.autoMode==='full'
@@ -242,10 +231,6 @@ function autoStep(){
   if(!autoRunning)return;
   if(!state.settings.auto){
     stopAuto();
-    return;
-  }
-  if(!canAutoProceed()){
-    stopAuto('最適AUTO停止。メダルが不足しています。');
     return;
   }
   if(isManualAutoPhase()){
@@ -530,8 +515,7 @@ function render(){
     els.reels[i].classList.toggle('covered',v==null);
   });
 
-  const insufficient=(state.phase==='normal'&&state.medals<NORMAL_BET)||(state.phase==='at'&&state.medals<AT_BET&&!state.fastForwardHighRushCredit);
-  els.startBtn.disabled=autoRunning?false:insufficient;
+  els.startBtn.disabled=false;
   if(state.settings.auto){
     if(autoRunning&&autoPausedForManual){
       if(state.waiting){
@@ -616,7 +600,6 @@ function startRound(){
     resolveHighRushEnd();return;
   }
   if(state.phase==='normal'){
-    if(!turbo.active&&state.medals<NORMAL_BET)return;
     state.medals-=NORMAL_BET;state.totalBet+=NORMAL_BET;
     state.values=[roll(),null,null];animate(0);
     if(!turboProcessing)els.sumLine.textContent='第1リール '+state.values[0]+' / 残り2リール';
@@ -626,7 +609,6 @@ function startRound(){
     if(!turboProcessing)els.sumLine.textContent='? + ? + ? / 3リール非公開';
     setMessage('RUNE DRIVE '+(state.runeGame+1)+'G。完全ノーヒントでLOW / MID / HIGHを選択。');
   }else if(state.phase==='at'){
-    if(!turbo.active&&state.medals<AT_BET&&!state.fastForwardHighRushCredit)return;
     state.medals-=AT_BET;state.totalBet+=AT_BET;state.atEarned-=AT_BET;
     if(state.highRush)state.highRushEarned-=AT_BET;
     state.values=[roll(),roll(),roll()];
@@ -893,8 +875,6 @@ function turboTick(){
   if(turboReachedGoal()){
     if(turbo.mode==='highRush'||turbo.mode==='superMode'){
       // Keep every skipped bet/result and preserve the user's optimal AUTO setting.
-      // If balance fell below 1 medal, allow the reached mode to be played.
-      state.fastForwardHighRushCredit=state.medals<AT_BET;
       stopTurbo(turbo.mode==='superMode'
         ?'94% '+state.superMode+' MODE突入！ 初回倍率 ×'+state.superMultiplier+'。ここからプレイできます。'
         :'HIGH RUSH突入！ ここからプレイできます。');
@@ -999,7 +979,12 @@ function restoreAnalyticsSession(){
   try{
     const v=JSON.parse(localStorage.getItem(ANALYTICS_KEY)||'null'),s=v?.state,a=s?.analytics;
     if(v?.version!==1||!a||!Number.isSafeInteger(a.g)||a.g<0||!Array.isArray(a.points)||!a.points.length||!Array.isArray(a.at)||!s.settings||!Array.isArray(s.values)||!['normal','at','rune','judge','boost','superboost','hrend'].includes(s.phase))return;
-    if(!Number.isFinite(s.medals)||s.medals!==8000+s.totalPayout-s.totalBet)return;
+    const net=s.totalPayout-s.totalBet;
+    if(!Number.isFinite(s.medals)||!Number.isFinite(net))return;
+    // Migrate legacy 8,000-medal sessions to the zero-based balance without losing history.
+    if(s.medals!==net&&s.medals!==8000+net)return;
+    s.medals=net;
+    s.fastForwardHighRushCredit=false;
     state=s;
   }catch(e){/* Unavailable storage is not a gameplay error. */}
 }
